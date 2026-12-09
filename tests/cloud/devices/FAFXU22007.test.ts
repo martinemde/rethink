@@ -102,6 +102,46 @@ describe('FAFXU22007 verified local behavior', () => {
         )
     })
 
+    test('the captured load pickup report emits a non-retained reminder without an observed finish', () => {
+        const { ha, thinq } = makeDevice()
+        const events: unknown[][] = []
+        const publish = ha.publishProperty.bind(ha)
+        ha.publishProperty = (...args: Parameters<typeof publish>) => {
+            if (args[1] === 'load_pickup_reminder') events.push(args)
+            publish(...args)
+        }
+        const report = (payload: number[]) => {
+            const frame = Buffer.from([0xaa, payload.length + 6, 0x20, 0x72, ...payload, 0, 0xbb])
+            frame[frame.length - 2] = (frame.subarray(0, -2).reduce((sum, byte) => sum + byte, 0) & 0xff) ^ 0x55
+            return frame
+        }
+        const reminder = report([0x01, 0x90, 0x00])
+        const invalid = Buffer.from(reminder)
+        invalid[invalid.length - 2] ^= 1
+        // These other 0x72 reports appeared immediately after cycle finish, not at reminder time.
+        thinq.onData(report([0x00, 0x00, 0x00]))
+        thinq.onData(report([0x00, 0xc8, 0x00]))
+        thinq.onData(report([0x01, 0x90, 0x00, 0x00]))
+        thinq.onData(invalid)
+        assert.deepEqual(events, [])
+
+        thinq.resetRecorder()
+        thinq.onData(reminder)
+        assert.deepEqual(events, [
+            [DEVICE_ID, 'load_pickup_reminder', JSON.stringify({ event_type: 'reminder' }), { retain: false }],
+        ])
+        const discovery = ha.devices[DEVICE_ID].config!.components.load_pickup_reminder
+        assert.equal(discovery.platform, 'event')
+        assert.ok('event_types' in discovery)
+        assert.deepEqual(discovery.event_types, ['reminder'])
+        assert.equal(
+            ha.getProperty(DEVICE_ID, 'load_pickup_reminder', 'state'),
+            JSON.stringify({ event_type: 'reminder' }),
+        )
+        assert.deepEqual(thinq.sent, [{ cmd: 'ack', type: 1, data: 'AA08F00072044DBB' }])
+        assert.deepEqual(thinq.outbox, [])
+    })
+
     test('ezDispense cleaning arms one completion after Standby and suppresses notification retries', () => {
         const { ha, thinq } = makeDevice()
         const events: unknown[][] = []

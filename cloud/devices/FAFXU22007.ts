@@ -61,6 +61,10 @@ const DOOR_EVENT_VALUE_OFFSET = 18
 const DOOR_OPEN = 1
 const DOOR_SHUT = 2
 
+// The short 0x72 report matching the LG load pickup reminder about 20 minutes after finish.
+// Other 0x72 payloads occur at cycle finish and are not reminders.
+const LOAD_PICKUP_REPORT = Buffer.from([CLASS_BYTE, 0x72, 0x01, 0x90, 0x00])
+
 // The d8 frame carries the wash count since Tub Clean, not the ezDispense drawer.
 // Ignore it; drawer state comes from record39 bit0x04.
 //     aa 07 20 d8 17 <chk> bb
@@ -519,6 +523,13 @@ export default class Device extends AABBDevice {
                         state_topic: '$this/cycle_finished',
                         name: 'Cycle finished',
                         event_types: ['finished'],
+                    },
+                    load_pickup_reminder: {
+                        platform: 'event',
+                        unique_id: '$deviceid-load_pickup_reminder',
+                        state_topic: '$this/load_pickup_reminder',
+                        name: 'Load pickup reminder',
+                        event_types: ['reminder'],
                     },
                     remote_start: {
                         platform: 'binary_sensor',
@@ -1245,6 +1256,12 @@ export default class Device extends AABBDevice {
 
     processAABB(buf: Buffer) {
         if (buf.length < 2 || buf[0] !== CLASS_BYTE) return
+        if (buf.equals(LOAD_PICKUP_REPORT)) {
+            this.HA.publishProperty(this.id, 'load_pickup_reminder', JSON.stringify({ event_type: 'reminder' }), {
+                retain: false,
+            })
+            return
+        }
         if (buf[1] === COMMAND_REPLY_TYPE) return this.processCommandReply(buf)
         if (buf[1] === WRITE_REPLY_TYPE) {
             if (buf.length < 7 || buf[2] !== 0 || buf[3] !== 2 || buf[4] !== 1 || ![0xff, 0x33].includes(buf[5])) return
